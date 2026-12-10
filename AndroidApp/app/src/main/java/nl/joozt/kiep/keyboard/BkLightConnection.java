@@ -105,7 +105,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
         Log.d(TAG, "Idle, blanking " + name);
         lastText = null;
         flashSteps.clear();
-        pendingText = blank();
+        pendingText = blankImage();
         pump();
     };
     private final Runnable close = this::close;
@@ -247,7 +247,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
             animation = BkLightProtocol.ANIMATION_SCROLL_LEFT;
             speed = BkLightProtocol.SCROLL_SPEED;
         }
-        Transfer transfer = cells.isEmpty() ? blank() : new Transfer(BkLightProtocol.TYPE_TEXT,
+        Transfer transfer = cells.isEmpty() ? blankImage() : new Transfer(BkLightProtocol.TYPE_TEXT,
                 BkLightProtocol.textPayload(cells, animation, speed, BkLightProtocol.WHITE), 0);
         lastText = cells.isEmpty() ? null : transfer;
         pendingText = transfer;
@@ -275,6 +275,17 @@ class BkLightConnection extends ExternalDisplay.Connection {
     }
 
     @Override
+    void blank() {
+        Log.d(TAG, "Leaving the app, blanking " + name);
+        handler.removeCallbacks(idleClear);
+        lastText = null;
+        flashSteps.clear();
+        cancelHold();
+        pendingText = blankImage();
+        pump();
+    }
+
+    @Override
     void destroy(boolean finishing) {
         handler.removeCallbacks(idleClear);
         handler.removeCallbacks(endHold);
@@ -282,7 +293,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
         if (finishing && ready && owner()) {
             // The panel keeps showing the text after the link drops: blank it first
             lastText = null;
-            finalBlank = blank();
+            finalBlank = blankImage();
             pendingText = finalBlank;
             holding = false;
             handler.postDelayed(close, FINAL_BLANK_TIMEOUT_MS);
@@ -312,7 +323,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
         }
     }
 
-    private Transfer blank() {
+    private Transfer blankImage() {
         return image(BLACK, 0);
     }
 
@@ -341,7 +352,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
         } else {
             next = flashSteps.poll();
             if (next == RESTORE) {
-                next = lastText != null ? lastText : blank();
+                next = lastText != null ? lastText : blankImage();
             }
         }
         if (next == null) {

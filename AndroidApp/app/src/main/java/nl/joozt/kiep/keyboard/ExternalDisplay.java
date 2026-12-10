@@ -369,6 +369,13 @@ public class ExternalDisplay {
         return count;
     }
 
+    /** The user leaves the app (Back): receivers that don't clear themselves go blank. */
+    public void blank() {
+        for (Connection connection : connections) {
+            connection.blank();
+        }
+    }
+
     /** Call from onResume: receivers shared by Notepad and File editor follow the activity in front. */
     public void onForeground() {
         for (Connection connection : connections) {
@@ -426,6 +433,10 @@ public class ExternalDisplay {
 
         /** The owning activity came to the front. */
         void onForeground() {
+        }
+
+        /** The user left the app: receivers that keep their content blank it. */
+        void blank() {
         }
     }
 
