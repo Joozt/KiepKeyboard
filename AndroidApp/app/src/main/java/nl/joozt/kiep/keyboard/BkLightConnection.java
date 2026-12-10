@@ -45,6 +45,16 @@ class BkLightConnection extends ExternalDisplay.Connection {
     private static final int RED = 0xBE0000;
     private static final int BLACK = 0x000000;
 
+    /**
+     * Notepad and the File editor each own an ExternalDisplay, and the Notepad
+     * stays alive under the File editor: two connections to one panel. Only
+     * the one in front may write; multi-chunk uploads must not interleave.
+     * Main thread only.
+     */
+    // ponytail: an upload still in flight when ownership moves can overlap the
+    // new owner's first one; the ACK timeout reconnects and restores
+    private static final Map<String, BkLightConnection> OWNERS = new HashMap<>();
+
     /** One data command upload, then a pause before the next one starts. */
     private static final class Transfer {
         final byte[] type;
@@ -67,6 +77,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
     private BluetoothGattCharacteristic write;
     private int chunkSize = 20;
     private boolean handshaking = false;
+    private boolean writing = false; // one GATT operation at a time, ACKs can beat the write callback
     private boolean reconnectAfterDisconnect = false;
     private Transfer finalBlank = null; // set on a real app exit: close once this one is shown
 
@@ -104,6 +115,19 @@ class BkLightConnection extends ExternalDisplay.Connection {
         this.onConnectionChanged = onConnectionChanged;
     }
 
+    private boolean owner() {
+        return OWNERS.get(name) == this;
+    }
+
+    @Override
+    void onForeground() {
+        OWNERS.put(name, this);
+        if (lastText != null) {
+            pendingText = lastText; // the other activity may have shown something else
+        }
+        pump();
+    }
+
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
@@ -117,6 +141,9 @@ class BkLightConnection extends ExternalDisplay.Connection {
                 }
                 ready = false;
                 handshaking = false;
+                writing = false;
+                // A yes/no or attention replayed minutes later would mislead
+                flashSteps.clear();
                 resetTransfer();
                 onConnectionChanged.run();
                 if (reconnectAfterDisconnect && BkLightConnection.this.gatt != null) {
@@ -177,7 +204,12 @@ class BkLightConnection extends ExternalDisplay.Connection {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     Log.w(TAG, "Write failed with status " + status);
                 }
-                writeNextChunk();
+                writing = false;
+                if (!chunks.isEmpty()) {
+                    writeNextChunk();
+                } else if (current == null) {
+                    pump(); // an ACK arrived before this write's callback
+                }
             });
         }
 
@@ -245,7 +277,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
         handler.removeCallbacks(idleClear);
         handler.removeCallbacks(endHold);
         flashSteps.clear();
-        if (finishing && ready) {
+        if (finishing && ready && owner()) {
             // The panel keeps showing the text after the link drops: blank it first
             lastText = null;
             finalBlank = blank();
@@ -259,6 +291,9 @@ class BkLightConnection extends ExternalDisplay.Connection {
     }
 
     private void close() {
+        if (owner()) {
+            OWNERS.remove(name);
+        }
         handler.removeCallbacks(close);
         handler.removeCallbacks(ackTimeout);
         if (gatt != null) {
@@ -294,7 +329,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
     }
 
     private void pump() {
-        if (!ready || current != null || holding) {
+        if (!ready || current != null || holding || writing || !owner()) {
             return;
         }
         Transfer next;
@@ -344,6 +379,9 @@ class BkLightConnection extends ExternalDisplay.Connection {
                 }
                 ready = true;
                 Log.d(TAG, "Handshake done with " + name);
+                // Also blanks what an earlier instance left when nothing new is typed
+                handler.removeCallbacks(idleClear);
+                handler.postDelayed(idleClear, IDLE_CLEAR_MS);
                 onConnectionChanged.run();
                 if (pendingText == null && lastText != null) {
                     pendingText = lastText; // the panel may have been switched off meanwhile
@@ -358,7 +396,12 @@ class BkLightConnection extends ExternalDisplay.Connection {
         }
         handler.removeCallbacks(ackTimeout);
         if (!windows.isEmpty() && status != 3) {
-            sendNextWindow();
+            if (writing) {
+                // ponytail: rare (multi-window uploads are > 12 KiB); retry shortly
+                handler.postDelayed(this::sendNextWindow, 20);
+            } else {
+                sendNextWindow();
+            }
             return;
         }
         if (status != 3) {
@@ -396,12 +439,14 @@ class BkLightConnection extends ExternalDisplay.Connection {
             return false;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return gatt.writeCharacteristic(write, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            writing = gatt.writeCharacteristic(write, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
                     == BluetoothStatusCodes.SUCCESS;
+        } else {
+            write.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+            write.setValue(value);
+            writing = gatt.writeCharacteristic(write);
         }
-        write.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-        write.setValue(value);
-        return gatt.writeCharacteristic(write);
+        return writing;
     }
 
     @SuppressWarnings("deprecation")

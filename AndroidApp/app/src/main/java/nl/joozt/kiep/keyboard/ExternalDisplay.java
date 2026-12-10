@@ -369,6 +369,13 @@ public class ExternalDisplay {
         return count;
     }
 
+    /** Call from onResume: receivers shared by Notepad and File editor follow the activity in front. */
+    public void onForeground() {
+        for (Connection connection : connections) {
+            connection.onForeground();
+        }
+    }
+
     public void setOnConnectionChanged(Runnable onConnectionChanged) {
         this.onConnectionChanged = onConnectionChanged;
     }
@@ -415,6 +422,10 @@ public class ExternalDisplay {
             if (gatt != null) {
                 gatt.close();
             }
+        }
+
+        /** The owning activity came to the front. */
+        void onForeground() {
         }
     }
 

@@ -120,6 +120,7 @@ public class FullscreenActivity extends AppCompatActivity implements SharedPrefe
     @Override
     protected void onResume() {
         super.onResume();
+        externalDisplay.onForeground();
 
         // Get preferences with previously stored information
         SharedPreferences settings = getSharedPreferences(KIEP_KEYBOARD, Context.MODE_PRIVATE);
