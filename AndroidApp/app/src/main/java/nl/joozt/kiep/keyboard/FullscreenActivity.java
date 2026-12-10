@@ -9,6 +9,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.PreferenceManager;
 
@@ -58,6 +59,18 @@ public class FullscreenActivity extends AppCompatActivity implements SharedPrefe
         View displayIndicator = findViewById(R.id.displayConnectedIndicator);
         externalDisplay.setOnConnectionChanged(() -> displayIndicator.setVisibility(
                 externalDisplay.getConnectedCount() > 0 ? View.VISIBLE : View.GONE));
+
+        // Leaving with Back: since Android 12 that only backgrounds the root
+        // activity (no onDestroy), so blank receivers that keep their content here
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                externalDisplay.blank();
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
 
         // A yes/no answer interrupts ongoing speech and flashes the displays
         yesNo.setOnKeyPressed(yes -> {
@@ -120,6 +133,7 @@ public class FullscreenActivity extends AppCompatActivity implements SharedPrefe
     @Override
     protected void onResume() {
         super.onResume();
+        externalDisplay.onForeground();
 
         // Get preferences with previously stored information
         SharedPreferences settings = getSharedPreferences(KIEP_KEYBOARD, Context.MODE_PRIVATE);
@@ -172,7 +186,7 @@ public class FullscreenActivity extends AppCompatActivity implements SharedPrefe
         tts.destroy();
         batteryStatus.destroy();
         yesNo.destroy();
-        externalDisplay.destroy();
+        externalDisplay.destroy(isFinishing());
         updateCheck.destroy();
         super.onDestroy();
     }
