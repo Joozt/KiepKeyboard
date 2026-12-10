@@ -56,13 +56,13 @@ public class ExternalDisplay {
     public static final UUID ATTENTION_CHARACTERISTIC_UUID = UUID.fromString("b1e60003-8f2a-4d0c-9e4b-5c3d2a1f0e9d");
 
     private static final String TAG = ExternalDisplay.class.getSimpleName();
-    private static final byte TYPE_MESSAGE = 'M'; // scrolls from the start when overflowing
-    private static final byte TYPE_WORD = 'W'; // word-append: receivers extend the shown text
-    private static final byte TYPE_LIVE = 'L';
+    static final byte TYPE_MESSAGE = 'M'; // scrolls from the start when overflowing
+    static final byte TYPE_WORD = 'W'; // word-append: receivers extend the shown text
+    static final byte TYPE_LIVE = 'L';
     // Attention characteristic payload: [effect, count]
-    private static final byte EFFECT_ATTENTION = 1; // white flash + beep, repeated count times
-    private static final byte EFFECT_YES = 2; // green flash
-    private static final byte EFFECT_NO = 3; // red flash
+    static final byte EFFECT_ATTENTION = 1; // white flash + beep, repeated count times
+    static final byte EFFECT_YES = 2; // green flash
+    static final byte EFFECT_NO = 3; // red flash
     private static final long LIVE_DEBOUNCE_MS = 100;
     private static final int LIVE_TAIL_CHARS = 200;
     private static final String END_CHARS = " .,\n?!:;"; // Word boundaries, same set as Abbreviations
@@ -215,7 +215,7 @@ public class ExternalDisplay {
         for (String display : displays) {
             String address = display.substring(0, display.indexOf('|'));
             String name = display.substring(display.indexOf('|') + 1);
-            Connection connection = new Connection();
+            Connection connection = new KiepDisplayConnection();
             connection.name = name;
             if (isStaticAddress(address)) {
                 // Static address (the Ulanzi): dial it directly, autoConnect
@@ -226,7 +226,7 @@ public class ExternalDisplay {
                 try {
                     @SuppressWarnings("deprecation")
                     BluetoothGatt gatt = adapter.getRemoteDevice(address)
-                            .connectGatt(context, true, connection.callback, android.bluetooth.BluetoothDevice.TRANSPORT_LE);
+                            .connectGatt(context, true, connection.callback(), android.bluetooth.BluetoothDevice.TRANSPORT_LE);
                     connection.gatt = gatt;
                 } catch (IllegalArgumentException e) {
                     Log.w(TAG, "Invalid display address: " + address, e);
@@ -306,7 +306,7 @@ public class ExternalDisplay {
                 // failed or dropped link goes back to scanning instead
                 @SuppressWarnings("deprecation")
                 BluetoothGatt gatt = result.getDevice()
-                        .connectGatt(context, false, connection.callback, android.bluetooth.BluetoothDevice.TRANSPORT_LE);
+                        .connectGatt(context, false, connection.callback(), android.bluetooth.BluetoothDevice.TRANSPORT_LE);
                 connection.gatt = gatt;
                 break;
             }
@@ -315,12 +315,8 @@ public class ExternalDisplay {
     }
 
     private void sendFrame(byte type, String text) {
-        byte[] textBytes = text.getBytes(StandardCharsets.UTF_8);
-        byte[] frame = new byte[textBytes.length + 1];
-        frame[0] = type;
-        System.arraycopy(textBytes, 0, frame, 1, textBytes.length);
         for (Connection connection : connections) {
-            connection.submitText(frame);
+            connection.submitText(type, text);
         }
     }
 
@@ -330,7 +326,7 @@ public class ExternalDisplay {
             return;
         }
         lastAttentionMillis = now;
-        sendEffect(new byte[]{EFFECT_ATTENTION, (byte) attentionRepeat});
+        sendEffect(EFFECT_ATTENTION, attentionRepeat);
     }
 
     /**
@@ -341,12 +337,12 @@ public class ExternalDisplay {
         if (!yesNoFlash) {
             return;
         }
-        sendEffect(new byte[]{yes ? EFFECT_YES : EFFECT_NO, 1});
+        sendEffect(yes ? EFFECT_YES : EFFECT_NO, 1);
     }
 
-    private void sendEffect(byte[] payload) {
+    private void sendEffect(byte effect, int count) {
         for (Connection connection : connections) {
-            connection.submitEffect(payload);
+            connection.submitEffect(effect, count);
         }
     }
 
@@ -372,16 +368,19 @@ public class ExternalDisplay {
         this.onConnectionChanged = onConnectionChanged;
     }
 
-    public void destroy() {
+    /**
+     * @param finishing the activity is really going away (not recreated after
+     *                  Settings): receivers that keep their content after a
+     *                  disconnect get a chance to blank first
+     */
+    public void destroy(boolean finishing) {
         handler.removeCallbacksAndMessages(null);
         if (scanCallback != null) {
             scanner.stopScan(scanCallback);
             scanCallback = null;
         }
         for (Connection connection : connections) {
-            if (connection.gatt != null) {
-                connection.gatt.close();
-            }
+            connection.destroy(finishing);
         }
         connections.clear();
     }
@@ -392,19 +391,37 @@ public class ExternalDisplay {
         }
     }
 
-    /**
-     * One BLE link. Writes are serialized with a single pending slot where
-     * the latest text frame wins.
-     */
-    // ponytail: a rapid burst of MSG frames can drop intermediates; fine for
-    // reading flow since word-mode messages are cumulative
-    private class Connection {
+    /** One BLE link to a receiver; the frame encoding is up to the receiver type. */
+    abstract static class Connection {
         BluetoothGatt gatt;
         String name;
         boolean scanBased = false;
+        boolean ready = false;
+
+        abstract BluetoothGattCallback callback();
+
+        /** @param type TYPE_MESSAGE, TYPE_WORD or TYPE_LIVE */
+        abstract void submitText(byte type, String text);
+
+        /** @param effect EFFECT_ATTENTION, EFFECT_YES or EFFECT_NO */
+        abstract void submitEffect(byte effect, int count);
+
+        void destroy(boolean finishing) {
+            if (gatt != null) {
+                gatt.close();
+            }
+        }
+    }
+
+    /**
+     * KiepDisplay receiver (Ulanzi, Android receive mode). Writes are
+     * serialized with a single pending slot where the latest text frame wins.
+     */
+    // ponytail: a rapid burst of MSG frames can drop intermediates; fine for
+    // reading flow since word-mode messages are cumulative
+    private class KiepDisplayConnection extends Connection {
         BluetoothGattCharacteristic text;
         BluetoothGattCharacteristic attention;
-        boolean ready = false;
         boolean busy = false;
         byte[] pendingText = null;
         byte[] pendingEffect = null;
@@ -424,11 +441,11 @@ public class ExternalDisplay {
                     } else {
                         ready = false;
                         busy = false;
-                        if (scanBased && Connection.this.gatt != null) {
+                        if (scanBased && KiepDisplayConnection.this.gatt != null) {
                             // The next advertised address may differ; drop the
                             // dead link and let the scan find the display again
-                            Connection.this.gatt.close();
-                            Connection.this.gatt = null;
+                            KiepDisplayConnection.this.gatt.close();
+                            KiepDisplayConnection.this.gatt = null;
                             startScanIfNeeded();
                         }
                         notifyConnectionChanged();
@@ -472,13 +489,24 @@ public class ExternalDisplay {
             }
         };
 
-        void submitText(byte[] frame) {
+        @Override
+        BluetoothGattCallback callback() {
+            return callback;
+        }
+
+        @Override
+        void submitText(byte type, String text) {
+            byte[] textBytes = text.getBytes(StandardCharsets.UTF_8);
+            byte[] frame = new byte[textBytes.length + 1];
+            frame[0] = type;
+            System.arraycopy(textBytes, 0, frame, 1, textBytes.length);
             pendingText = frame;
             pump();
         }
 
-        void submitEffect(byte[] payload) {
-            pendingEffect = payload;
+        @Override
+        void submitEffect(byte effect, int count) {
+            pendingEffect = new byte[]{effect, (byte) count};
             pump();
         }
 

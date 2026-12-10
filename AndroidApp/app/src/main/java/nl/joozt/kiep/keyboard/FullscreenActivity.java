@@ -172,7 +172,7 @@ public class FullscreenActivity extends AppCompatActivity implements SharedPrefe
         tts.destroy();
         batteryStatus.destroy();
         yesNo.destroy();
-        externalDisplay.destroy();
+        externalDisplay.destroy(isFinishing());
         updateCheck.destroy();
         super.onDestroy();
     }

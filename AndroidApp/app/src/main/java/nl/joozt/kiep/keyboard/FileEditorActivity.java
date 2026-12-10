@@ -287,7 +287,7 @@ public class FileEditorActivity extends AppCompatActivity {
         tts.destroy();
         batteryStatus.destroy();
         yesNo.destroy();
-        externalDisplay.destroy();
+        externalDisplay.destroy(isFinishing());
         io.shutdown(); // Lets a queued save finish
         super.onDestroy();
     }
