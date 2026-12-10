@@ -105,6 +105,25 @@ public class BkLightProtocolTest {
     }
 
     @Test
+    public void wordModeShowsThePageWithTheNewestWord() {
+        List<byte[]> all = BkLightProtocol.pagedCells("Ik wil graag een kopje koffie.");
+        List<byte[]> newest = BkLightProtocol.newestPageCells("Ik wil graag een kopje koffie.");
+        assertEquals(8, newest.size());
+        for (int i = 0; i < 8; i++) {
+            assertArrayEquals(all.get(32 + i), newest.get(i));
+        }
+        assertTrue(BkLightProtocol.newestPageCells(" ").isEmpty());
+    }
+
+    @Test
+    public void wordModeScrollsANewestWordThatDoesNotFit() {
+        assertEquals("arbeidsongeschiktheidsverzekering.",
+                BkLightProtocol.newestWordIfTooWide("Ik heb een arbeidsongeschiktheidsverzekering. "));
+        assertEquals(null, BkLightProtocol.newestWordIfTooWide("Ik heb een arbeidsongeschiktheidsverzekering en"));
+        assertEquals(null, BkLightProtocol.newestWordIfTooWide(""));
+    }
+
+    @Test
     public void ackAndDeviceTypeParsing() {
         assertEquals(3, BkLightProtocol.ackStatus(hex("0500000103")));
         assertEquals(3, BkLightProtocol.ackStatus(hex("0500020003")));

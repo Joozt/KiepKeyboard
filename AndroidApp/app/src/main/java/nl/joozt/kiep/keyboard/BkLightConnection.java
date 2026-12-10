@@ -28,8 +28,8 @@ import java.util.Map;
  *
  * The panel cannot clear itself when the link drops and has no pairing; the
  * app blanks it after an idle period and on a real app exit. Live frames are
- * static (centered by the panel), messages scroll, word mode shows static
- * word-aligned pages. Flashes are a sequence of full-panel images; new text
+ * static (centered by the panel), messages scroll, word mode shows the
+ * static page holding the newest word. Flashes are a sequence of full-panel images; new text
  * cuts a running flash short.
  */
 @SuppressLint("MissingPermission") // ExternalDisplay only connects with the Bluetooth permissions granted
@@ -37,7 +37,7 @@ class BkLightConnection extends ExternalDisplay.Connection {
     private static final String TAG = BkLightConnection.class.getSimpleName();
     private static final long ACK_TIMEOUT_MS = 5000;
     private static final long ATTENTION_STEP_MS = 80; // Ulanzi attention rhythm
-    private static final long ANSWER_MS = 800; // Ulanzi yes/no flash
+    private static final long ANSWER_MS = 400; // ~ the strong-color part of the phone's yes/no highlight (YesNo)
     private static final long IDLE_CLEAR_MS = 10 * 60 * 1000; // Ulanzi IDLE_CLEAR_MS parity
     private static final long FINAL_BLANK_TIMEOUT_MS = 1000;
     private static final int AMBER = 0xFFB000;
@@ -236,12 +236,14 @@ class BkLightConnection extends ExternalDisplay.Connection {
         List<byte[]> cells;
         int animation = BkLightProtocol.ANIMATION_STATIC;
         int speed = 0;
+        String longWord = type == ExternalDisplay.TYPE_WORD ? BkLightProtocol.newestWordIfTooWide(text) : null;
         if (type == ExternalDisplay.TYPE_LIVE) {
             cells = BkLightProtocol.liveCells(text);
-        } else if (type == ExternalDisplay.TYPE_WORD) {
-            cells = BkLightProtocol.pagedCells(text);
+        } else if (type == ExternalDisplay.TYPE_WORD && longWord == null) {
+            cells = BkLightProtocol.newestPageCells(text);
         } else {
-            cells = BkLightProtocol.cells(BkLightProtocol.strip(text));
+            // A message, or a word too wide for the screen: scroll it until the next frame
+            cells = BkLightProtocol.cells(BkLightProtocol.strip(longWord != null ? longWord : text));
             animation = BkLightProtocol.ANIMATION_SCROLL_LEFT;
             speed = BkLightProtocol.SCROLL_SPEED;
         }

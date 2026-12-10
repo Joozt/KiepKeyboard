@@ -176,6 +176,22 @@ final class BkLightProtocol {
         return cells(out);
     }
 
+    /**
+     * Word mode: only the screen holding the newest word. Every word re-sends
+     * the message, so letting the panel page would restart at page 1 each time.
+     */
+    static List<byte[]> newestPageCells(String text) {
+        List<byte[]> pages = pagedCells(text);
+        return pages.subList(Math.max(0, pages.size() - 8), pages.size());
+    }
+
+    /** Word mode: the newest word when it is wider than the screen (it scrolls on its own), else null. */
+    static String newestWordIfTooWide(String text) {
+        String[] words = text.trim().split("\\s+");
+        String newest = words[words.length - 1];
+        return strip(newest).length > WIDTH ? newest : null;
+    }
+
     private static int[] concat(int[] a, int[] b) {
         int[] out = Arrays.copyOf(a, a.length + b.length);
         System.arraycopy(b, 0, out, a.length, b.length);
