@@ -215,10 +215,15 @@ public class ExternalDisplay {
         for (String display : displays) {
             String address = display.substring(0, display.indexOf('|'));
             String name = display.substring(display.indexOf('|') + 1);
-            Connection connection = new KiepDisplayConnection();
+            // BK Light panels speak their own iPIXEL protocol and keep a stable
+            // address: always dialed directly (they advertise no service to scan for)
+            boolean bkLight = name.startsWith(BkLightProtocol.NAME_PREFIX);
+            Connection connection = bkLight
+                    ? new BkLightConnection(handler, this::notifyConnectionChanged)
+                    : new KiepDisplayConnection();
             connection.name = name;
-            if (isStaticAddress(address)) {
-                // Static address (the Ulanzi): dial it directly, autoConnect
+            if (bkLight || isStaticAddress(address)) {
+                // Static address (the Ulanzi, BK Light): dial it directly, autoConnect
                 // reconnects by itself whenever the display is in range.
                 // ponytail: connectGatt(Context, ...) is deprecated as of API 37;
                 // its BluetoothGattConnectionSettings replacement needs API 37+,
