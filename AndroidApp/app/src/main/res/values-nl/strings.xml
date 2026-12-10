@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_activity_settings">KiepKeyboard Instellingen</string>
+    <string name="title_activity_settings">KKB Instellingen</string>
     <string name="settings">Instellingen</string>
 
     <string name="update_ready">Update is gereed om te installeren</string>
