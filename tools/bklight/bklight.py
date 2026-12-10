@@ -182,7 +182,36 @@ def strip_cells(cols):
     return cells
 
 
-def cells_for(text, font_name, tail=False):
+def paged(text):
+    """Word-wrap into 64-px pages, each centered and padded to exactly 8 cells, so the
+    panel's own paging of wide static text breaks between words. A word wider than
+    64 px is cut into 64-px pieces."""
+    space = [0] * (SPACE_W + 2 * GAP)
+    pages, line = [], []
+    for word in text.split():
+        w = strip(word)
+        while len(w) > 64:
+            if line:
+                pages.append(line)
+                line = []
+            pages.append(w[:64])
+            w = w[64:]
+        if line and len(line) + len(space) + len(w) > 64:
+            pages.append(line)
+            line = []
+        line = line + space + w if line else w
+    if line:
+        pages.append(line)
+    out = []
+    for page in pages:
+        left = (64 - len(page)) // 2
+        out += [0] * left + page + [0] * (64 - left - len(page))
+    return out
+
+
+def cells_for(text, font_name, tail=False, pages=False):
+    if pages:
+        return strip_cells(paged(text))
     if font_name == "dejavu":
         cols = strip(text)
         if tail:
@@ -240,6 +269,7 @@ def selftest():
     assert p[0] == 255 and len(p) == 14 + 255 * 20
     assert ack_status(bytes.fromhex("0500020003")) == 3 and ack_status(bytes.fromhex("0500000103")) == 3 and ack_status(b"\x01") == -1
     assert device_type(bytes.fromhex("0b00018083063200000100")) == 0x83
+    assert len(paged("aa bb")) % 64 == 0 and len(paged("x" * 40)) % 64 == 0
     assert strip_cells([0xFFFF, 1]) == [bytes([0xC0] + [0x80] * 15)]
     assert len(strip("é")) == strip_font()[0xE9][0]
     print("selftest ok")
@@ -296,8 +326,8 @@ class Panel:
         print(f"device type 0x{t:02x}" + (" (64x16)" if t == 0x83 else " (NOT 64x16?)"))
         return reply
 
-    async def text(self, text, scroll, speed, slot, tail=False, font="dejavu"):
-        cells = cells_for(text, font, tail)
+    async def text(self, text, scroll, speed, slot, tail=False, font="dejavu", pages=False):
+        cells = cells_for(text, font, tail, pages)
         ms = await self.send(TYPE_TEXT, text_payload(cells, 1 if scroll else 0, speed, WHITE), slot)
         print(f"text sent in {ms:.0f} ms")
 
@@ -354,7 +384,7 @@ async def command(p, args):
     if args.cmd == "info":
         print("firmware reply:", (await p.request(bytes([4, 0, 5, 0x80]))).hex(" "))
     elif args.cmd == "text":
-        await p.text(args.value, args.scroll, args.speed, args.slot, font=args.font)
+        await p.text(args.value, args.scroll, args.speed, args.slot, font=args.font, pages=args.pages)
     elif args.cmd == "blank":
         print(f"blank sent in {await p.send(TYPE_IMAGE, color_png((0, 0, 0)), args.slot):.0f} ms")
     elif args.cmd == "flash":
@@ -396,6 +426,7 @@ def main():
     ap.add_argument("--address")
     ap.add_argument("--slot", type=int, default=0)
     ap.add_argument("--scroll", action="store_true")
+    ap.add_argument("--pages", action="store_true", help="static, word-wrapped 64-px pages (panel pages them)")
     ap.add_argument("--speed", type=int, default=50)
     ap.add_argument("--count", type=int, default=3)
     ap.add_argument("--restore")
@@ -408,6 +439,13 @@ def main():
     if args.cmd == "selftest":
         return selftest()
     if args.cmd == "preview":
+        if args.pages:
+            cells = strip_cells(paged(args.value))
+            for i in range(0, len(cells), 8):
+                for y in range(16):
+                    print("".join(f"{c[y]:08b}" for c in cells[i:i + 8]).replace("0", ".").replace("1", "#"))
+                print("-" * 64)
+            return
         return preview(args.value, args.font)
     if args.cmd == "dump":
         return dump(args.slot)
