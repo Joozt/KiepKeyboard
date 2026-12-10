@@ -114,6 +114,7 @@ CAP_H = 10
 BASELINE = 13  # caps end on row 12, descenders use rows 13..15
 GAP = 1  # px between glyphs
 SPACE_W = 3
+LEFT_ALIGN = False
 DUTCH = [chr(c) for c in range(32, 127)] + list("¡¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝßàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿ€")
 
 
@@ -216,6 +217,8 @@ def cells_for(text, font_name, tail=False, pages=False):
         cols = strip(text)
         if tail:
             cols = cols[-64:]
+            if LEFT_ALIGN:
+                cols = cols + [0] * (64 - len(cols))  # the panel centers short text; pad so letters stay put
         return strip_cells(cols)
     g = glyphs(live_tail(text) if tail else text)
     return [glyph_rows(c) for c in g]
@@ -395,17 +398,17 @@ async def command(p, args):
             print(f"step {i} sent in {ms:.0f} ms")
             await asyncio.sleep(0.08 if args.value == "amber" else 0.8)
         if args.restore:
-            await p.text(args.restore, True, args.speed, args.slot)
+            await p.text(args.restore, False, 0, args.slot)
     elif args.cmd == "live":
-        print("type lines; each becomes a static tail frame. Ctrl+Z Enter to quit.")
+        print("each stdin line = the whole typing buffer, shown as a static tail. Ctrl+Z Enter to quit.")
         loop = asyncio.get_running_loop()
         buffer = ""
         while True:
             line = await loop.run_in_executor(None, sys.stdin.readline)
             if not line:
                 break
-            buffer += line.rstrip("\n") + " "
-            await p.text(buffer.rstrip(), False, 0, args.slot, tail=True, font=args.font)
+            buffer = line.rstrip("\n")  # each line is the whole typing buffer
+            await p.text(buffer, False, 0, args.slot, tail=True, font=args.font)
 
 
 def dump(slot):
@@ -419,7 +422,7 @@ def dump(slot):
 
 
 def main():
-    global TTF, CAP_H, GAP
+    global TTF, CAP_H, GAP, LEFT_ALIGN
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["selftest", "scan", "info", "text", "blank", "flash", "live", "dump", "preview"])
     ap.add_argument("value", nargs="?", default="")
@@ -434,8 +437,9 @@ def main():
     ap.add_argument("--ttf", help="DejaVuSans-Bold.ttf to render at --cap (default: TC002 Font.h, 12 px caps)")
     ap.add_argument("--cap", type=int, default=CAP_H)
     ap.add_argument("--gap", type=int, default=GAP)
+    ap.add_argument("--left", action="store_true", help="live tail left-aligned instead of centered")
     args = ap.parse_args()
-    TTF, CAP_H, GAP = args.ttf, args.cap, args.gap
+    TTF, CAP_H, GAP, LEFT_ALIGN = args.ttf, args.cap, args.gap, args.left
     if args.cmd == "selftest":
         return selftest()
     if args.cmd == "preview":

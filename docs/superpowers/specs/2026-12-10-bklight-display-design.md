@@ -210,3 +210,51 @@ Questions it must answer, recorded in the design's implementation notes:
 - Whether flashes use the image command or a full-color text/DIY frame,
   whichever the script shows is faster.
 - Font choice details (typeface, size, baseline) for legible 8×16 glyphs.
+
+## Implementation notes — hardware checkpoint (2026-12-10)
+
+Run with `tools/bklight/bklight.py` against the user's panel (`LED_BLE_5BF6AD05`,
+address `02:41:5B:F6:AD:05`, firmware reply `08 00 05 80 0e 02 07 01`). Verdict: **go**.
+
+| Question | Finding | Consequence for the app |
+| --- | --- | --- |
+| Handshake / size | `08 00 01 80 HH MM SS 00` → `0b 00 01 80 83 …`: type `0x83` = 64×16. MTU 517 on Windows. | As designed. |
+| Advertising / address | Name `LED_BLE_<last 4 address bytes>`; **no service UUID advertised**; manufacturer data `0x5254: 00 72 00 07 01 00 83` (ends in the device type). Same address across runs and a power cycle. | Add-display scan cannot filter on `0x00FA`: scan unfiltered in Settings and keep names starting with `LED_BLE_`. Stored address is stable: dial directly with autoConnect. |
+| ACK format | Text ACK `05 00 00 01 03`, image ACK `05 00 02 00 03` — byte 3 is not always `00`. | `ackStatus` checks only length 5 and first byte `05` (as pypixelcolor). |
+| Slot | Slot byte `00` (header tail `00 00`) works; after a power cycle the panel shows content stored **before** the tests, never what we sent. | `SLOT = 0`. Typed text is never persisted. The panel does keep showing whatever the iPIXEL app stored earlier after a power cycle. |
+| Scroll (anim 1) | Loops forever; restarts once the whole text has left the screen. Speed 50 and 25 too fast ("dizzy"); **12** accepted as the compromise. | `SCROLL_SPEED = 12`. |
+| Static text wider than 64 px | The panel **pages** it in 64-px screens, alternating, no motion. Static text narrower than 64 px is **centered** by the panel. | Gives a device-side pager for free (word mode, below). Live tail must be ≤ 64 px. Centered live tail preferred by the user over left-aligned: no padding. |
+| Blank | All-black 64×16 PNG (type `02 00`) clears the screen fully. ~90 ms. | Blank = black PNG. |
+| Flash | Amber/black PNG ×3 at 80 ms spacing, ~60 ms per upload, then static text: "all ok". | Flash via PNG frames as designed. Yes/no (green/red) uses the same path, not separately tested. |
+| Latency | Text upload 37–150 ms; 13 live updates 0.3 s apart: 50–130 ms each, no build-up. | Latest-wins pump is enough. |
+| Connect indicator | The panel blinks a `(-)` dash twice when a central connects, only once per connection. | Fine with a persistent connection; nothing to do. |
+
+### Design changes from the checkpoint (user decisions)
+
+- **Font.** The Android system font idea is replaced by a **generated bitmap
+  font**: DejaVu Sans Bold (Bitstream Vera license, same family as the TC002
+  receiver's `Font.h`), rendered with FreeType hinting in 1-bit mode
+  (`fontmode = "1"`; thresholding antialiased pixels made round letters
+  lopsided) at **10 px caps on rows 3–12, baseline row 13, descenders rows
+  13–15**. Each glyph is trimmed to its ink; text is a **proportional
+  column strip** with a **1 px gap** between glyphs and **3 px** for a space,
+  no trailing gap, cut into 8-px cells (pypixelcolor's "var width"
+  method). Glyph set = the TC002 `Font.h` set (ASCII + Dutch Latin-1 + €).
+  Unknown characters render as `?`. The table is generated offline into the
+  app (like `Font.h`), so rendering is identical to the laptop script.
+- **Live tail** = the last ≤ 64 columns of the strip (not "last 8 glyphs").
+- **Presentation per mode:** sentence mode and the send key → **scroll**
+  (anim 1, speed 12). **Word mode → static, word-aligned pages**: words are
+  wrapped into 64-px pages, each centered and padded to exactly 8 cells, sent
+  as one static text so the panel pages between words (`paged()` in the
+  script). Live (character) mode is the recommended mode for this panel
+  (best readability). The `W` "scroll restarts" deviation no longer applies;
+  instead each `W` frame re-sends the paged message from page 1.
+
+Golden bytes (DejaVu Sans Bold 2.37, Pillow 13.0.0, FreeType 2.14.3,
+`text_payload(strip_cells(strip("Aé")), anim 1, speed 50, white)`):
+
+```
+payload: 03000101013200ffffff0000000000ffffff0000007070d8d88c8cfc06060300000000ffffff0000008000c06031f1313363c600000000ffffff000603010003060c0f00000807000000
+window:  59000001004a000000031a3e85000003000101013200ffffff0000000000ffffff0000007070d8d88c8cfc06060300000000ffffff0000008000c06031f1313363c600000000ffffff000603010003060c0f00000807000000
+```
