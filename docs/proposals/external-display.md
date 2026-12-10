@@ -63,10 +63,10 @@ laptop probe: `tools/bklight/bklight.py`.
 | --- | --- |
 | `L` live | Static, the newest text that fits 64 px; the panel centers it. **Recommended mode for this panel.** |
 | `M` message (sentence mode, send key) | Scrolls left at speed 12 and **loops** (the panel can't scroll once and hold). |
-| `W` word mode | Static, word-aligned 64-px pages; the panel steps through them by itself. Each `W` frame restarts from page 1. |
+| `W` word mode | Static: the 64-px page holding the newest word; words appear one by one, a word that doesn't fit starts a fresh page. A word wider than the screen scrolls on its own until the next word. |
 | Attention ×N | Amber/black image flashes, no sound; then the last text again. |
-| Yes / No | Green / red for 0.8 s; then the last text again. |
-| Clear | App-side: blank 10 min after the last text frame, and once on a real app exit. |
+| Yes / No | Green / red for 0.4 s (like the phone's own highlight); then the last text again. |
+| Clear | App-side: blank 10 min after the last text frame, and when the user leaves the Notepad with Back (Home and standby keep the text until the idle clear). |
 
 Text is drawn by the phone (DejaVu Sans Bold bitmap font, 10 px caps), so
 Dutch accents work. New text cuts a running flash short.

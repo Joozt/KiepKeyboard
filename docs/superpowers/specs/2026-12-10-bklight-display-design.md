@@ -258,3 +258,22 @@ Golden bytes (DejaVu Sans Bold 2.37, Pillow 13.0.0, FreeType 2.14.3,
 payload: 03000101013200ffffff0000000000ffffff0000007070d8d88c8cfc06060300000000ffffff0000008000c06031f1313363c600000000ffffff000603010003060c0f00000807000000
 window:  59000001004a000000031a3e85000003000101013200ffffff0000000000ffffff0000007070d8d88c8cfc06060300000000ffffff0000008000c06031f1313363c600000000ffffff000603010003060c0f00000807000000
 ```
+
+### Changes after the in-app hardware test (2026-12-10)
+
+- **Word mode** shows only the static page holding the newest word (every
+  `W` frame re-sends the message, so letting the panel page restarted it at
+  page 1 before the reader saw page 2). A newest word wider than 64 px is sent
+  alone and scrolls until the next word.
+- **Yes/no** hold 400 ms, about the strong-color part of the phone's highlight.
+- **Exit blank on Back.** Since Android 12, Back only backgrounds the root
+  activity (no `onDestroy`), so the Notepad blanks the panel from its Back
+  handler. `isFinishing()` on destroy stays for the File editor and real
+  finishes. Home and standby keep the text until the 10-minute idle clear.
+- Only the activity in front writes to a panel (Notepad stays alive under the
+  File editor); ownership moves in `onResume`.
+- Verified in the app on the panel: add display, live, word (incl. long word),
+  sentence, send key, attention cut short by typing, yes/no, empty buffer →
+  blank, panel power cycle → reconnect and restore, Back → blank, Settings
+  return → no blank. **Not verified:** mixing with a KiepDisplay receiver at
+  the same time.
