@@ -12,6 +12,7 @@ Pupariaa/Bk-Light-AppBypass (MIT). NEVER send 04 00 03 80: that iPIXEL
   python tools/bklight/bklight.py blank                    all-black 64x16 PNG
   python tools/bklight/bklight.py flash amber|green|red [--count N] [--restore TEXT]
   python tools/bklight/bklight.py live                     one static tail frame per stdin line
+  python tools/bklight/bklight.py preview "Hallo"            ASCII preview of the glyphs, no BLE
   python tools/bklight/bklight.py dump                     hex of a fixed text frame (golden bytes)
 
 Common options: --address AA:BB:..  (skip scanning), --slot N (default 0).
@@ -74,38 +75,135 @@ def reverse_bits(b):
 
 
 _font = None
+_top = 0
+INK_PROBE = "ÉÅÖgjpqy|"  # tallest accent to deepest descender must fit the 16 rows
 
 
 def glyph_rows(ch):
-    """8x16 cell, 16 bytes, natural order: bit 7 = leftmost pixel."""
-    global _font
+    """8x16 cell, 16 bytes, natural order: bit 7 = leftmost pixel.
+
+    Hinted 1-bit rendering (fontmode "1"), not a threshold on antialiased
+    pixels: thresholding made round letters lopsided."""
+    global _font, _top
     from PIL import Image, ImageDraw, ImageFont
     if _font is None:
-        size = 20
-        while True:
+        for size in range(24, 6, -1):
             _font = ImageFont.truetype(FONT, size)
-            ascent, descent = _font.getmetrics()
-            if ascent + descent <= 16:
+            _, top, _, bottom = _font.getbbox(INK_PROBE)
+            if bottom - top <= 16 and _font.getlength("M") <= 8.5:
+                _top = top
                 break
-            size -= 1
-    img = Image.new("L", (8, 16), 0)
-    left, _, right, _ = _font.getbbox(ch)
-    ImageDraw.Draw(img).text(((8 - (right - left)) // 2 - left, 0), ch, fill=255, font=_font)
+    img = Image.new("1", (8, 16), 0)
+    draw = ImageDraw.Draw(img)
+    draw.fontmode = "1"
+    x = round((8 - _font.getlength(ch)) / 2)
+    draw.text((x, -_top), ch, fill=1, font=_font)
     rows = bytearray()
     for y in range(16):
         v = 0
         for x in range(8):
-            if img.getpixel((x, y)) >= 128:
+            if img.getpixel((x, y)):
                 v |= 0x80 >> x
         rows.append(v)
     return bytes(rows)
 
 
-def text_payload(glyph_list, animation, speed, rgb, rows=glyph_rows):
-    glyph_list = glyph_list[:MAX_GLYPHS]
-    out = bytearray([len(glyph_list), 0x00, 0x01, 0x01, animation, speed, 0, *rgb, 0, 0, 0, 0])
-    for g in glyph_list:
-        out += bytes([0x00, *rgb]) + bytes(reverse_bits(b) for b in rows(g))  # wire: bit 0 = leftmost
+_strip_font = None
+TTF = None  # --ttf: DejaVuSans-Bold.ttf rendered at CAP_H; None = the TC002 receiver's Font.h
+CAP_H = 10
+BASELINE = 13  # caps end on row 12, descenders use rows 13..15
+GAP = 1  # px between glyphs
+SPACE_W = 3
+DUTCH = [chr(c) for c in range(32, 127)] + list("¡¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝßàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿ€")
+
+
+def _render_ttf(path, cap):
+    """Same method as UlanziTC002Receiver/tools/gen-font.py, with a configurable cap height."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    def cap_height(font):
+        img = Image.new("L", (64, 64), 0)
+        draw = ImageDraw.Draw(img)
+        draw.fontmode = "1"
+        draw.text((8, 40), "H", font=font, fill=255, anchor="ls")
+        rows = [y for y in range(64) if any(img.getpixel((x, y)) > 127 for x in range(64))]
+        return rows[-1] - rows[0] + 1
+
+    font = next(f for f in (ImageFont.truetype(path, size) for size in range(6, 40)) if cap_height(f) >= cap)
+    out = {}
+    for ch in DUTCH:
+        adv = max(1, round(font.getlength(ch)))
+        img = Image.new("L", (adv + 8, 16), 0)
+        draw = ImageDraw.Draw(img)
+        draw.fontmode = "1"  # hinted 1-bit: thresholding antialiased pixels made round letters lopsided
+        draw.text((0, BASELINE), ch, font=font, fill=255, anchor="ls")
+        cols = [x for x in range(img.width) if any(img.getpixel((x, y)) > 127 for y in range(16))]
+        if not cols:  # space: fixed width, no ink
+            out[ord(ch)] = (SPACE_W, [0] * 16)
+            continue
+        # Trimmed to the ink: the strip adds a fixed GAP, so letter spacing is even
+        left, width = cols[0], min(16, cols[-1] - cols[0] + 1)
+        out[ord(ch)] = (width, [sum(1 << x for x in range(width) if img.getpixel((left + x, y)) > 127) for y in range(16)])
+    return out
+
+
+def strip_font():
+    """Bitmap font, 16 rows: {codepoint: (width, rows)}, rows[y] bit x = pixel (x, y)."""
+    global _strip_font
+    if _strip_font is None:
+        if TTF:
+            _strip_font = _render_ttf(TTF, CAP_H)
+        else:
+            import pathlib
+            import re
+            src = (pathlib.Path(__file__).resolve().parents[2] / "UlanziTC002Receiver/src/Font.h").read_text(encoding="utf-8")
+            _strip_font = {int(cp): (int(w), [int(r) for r in rows.split(",")])
+                           for cp, w, rows in re.findall(r"\{(\d+), (\d+), \{([\d, ]+)\}\}", src)}
+    return _strip_font
+
+
+def strip(text):
+    """Proportional rendering: list of 16-bit column masks (bit y = row y), 1 px gap between glyphs."""
+    font = strip_font()
+    cols = []
+    for ch in glyphs(text):
+        width, rows = font.get(ord(ch), font[ord("?")])
+        cols += [sum(1 << y for y in range(16) if rows[y] >> x & 1) for x in range(width)] + [0] * GAP
+    # No trailing gap: static text wider than 64 px is paged by the panel, one stray column costs a page
+    return cols[:-GAP] if GAP and cols else cols
+
+
+def strip_cells(cols):
+    """Cut a column strip into 8-px cells (16 bytes each, bit 7 = leftmost); the last one padded."""
+    cells = []
+    for i in range(0, len(cols), 8):
+        part = cols[i:i + 8] + [0] * (8 - len(cols[i:i + 8]))
+        cells.append(bytes(sum(0x80 >> x for x in range(8) if part[x] >> y & 1) for y in range(16)))
+    return cells
+
+
+def cells_for(text, font_name, tail=False):
+    if font_name == "dejavu":
+        cols = strip(text)
+        if tail:
+            cols = cols[-64:]
+        return strip_cells(cols)
+    g = glyphs(live_tail(text) if tail else text)
+    return [glyph_rows(c) for c in g]
+
+
+def preview(text, font_name="dejavu"):
+    cells = cells_for(text, font_name)
+    for y in range(16):
+        print("".join(f"{c[y]:08b}" for c in cells).replace("0", ".").replace("1", "#"))
+
+
+def text_payload(cells, animation, speed, rgb):
+    """cells: 16-byte 8x16 bitmaps, bit 7 = leftmost (natural order)."""
+    cells = cells[:MAX_GLYPHS]
+    out = bytearray([len(cells), 0x00, 0x01, 0x01, animation, speed, 0, *rgb, 0, 0, 0, 0])
+    for c in cells:
+        out += bytes([0x00, *rgb]) + bytes(reverse_bits(b) for b in c)  # wire: bit 0 = leftmost
     return bytes(out)
 
 
@@ -138,10 +236,12 @@ def selftest():
     assert live_tail("") == ""
     assert live_tail("xxabcdefg\U0001F600") == "abcdefg\U0001F600"
     assert reverse_bits(0x80) == 0x01
-    p = text_payload(["x"] * 300, 0, 0, WHITE, rows=lambda g: bytes(16))
+    p = text_payload([bytes(16)] * 300, 0, 0, WHITE)
     assert p[0] == 255 and len(p) == 14 + 255 * 20
     assert ack_status(bytes.fromhex("0500020003")) == 3 and ack_status(bytes.fromhex("0500000103")) == 3 and ack_status(b"\x01") == -1
     assert device_type(bytes.fromhex("0b00018083063200000100")) == 0x83
+    assert strip_cells([0xFFFF, 1]) == [bytes([0xC0] + [0x80] * 15)]
+    assert len(strip("é")) == strip_font()[0xE9][0]
     print("selftest ok")
 
 
@@ -196,9 +296,9 @@ class Panel:
         print(f"device type 0x{t:02x}" + (" (64x16)" if t == 0x83 else " (NOT 64x16?)"))
         return reply
 
-    async def text(self, text, scroll, speed, slot, tail=False):
-        g = glyphs(live_tail(text)) if tail else glyphs(text)
-        ms = await self.send(TYPE_TEXT, text_payload(g, 1 if scroll else 0, speed, WHITE), slot)
+    async def text(self, text, scroll, speed, slot, tail=False, font="dejavu"):
+        cells = cells_for(text, font, tail)
+        ms = await self.send(TYPE_TEXT, text_payload(cells, 1 if scroll else 0, speed, WHITE), slot)
         print(f"text sent in {ms:.0f} ms")
 
 
@@ -254,7 +354,7 @@ async def command(p, args):
     if args.cmd == "info":
         print("firmware reply:", (await p.request(bytes([4, 0, 5, 0x80]))).hex(" "))
     elif args.cmd == "text":
-        await p.text(args.value, args.scroll, args.speed, args.slot)
+        await p.text(args.value, args.scroll, args.speed, args.slot, font=args.font)
     elif args.cmd == "blank":
         print(f"blank sent in {await p.send(TYPE_IMAGE, color_png((0, 0, 0)), args.slot):.0f} ms")
     elif args.cmd == "flash":
@@ -275,7 +375,7 @@ async def command(p, args):
             if not line:
                 break
             buffer += line.rstrip("\n") + " "
-            await p.text(buffer.rstrip(), False, 0, args.slot, tail=True)
+            await p.text(buffer.rstrip(), False, 0, args.slot, tail=True, font=args.font)
 
 
 def dump(slot):
@@ -283,14 +383,15 @@ def dump(slot):
     print("é rows (bit 7 = leftmost):", glyph_rows("é").hex())
     for row in glyph_rows("é"):
         print("   ", f"{row:08b}".replace("0", ".").replace("1", "#"))
-    payload = text_payload(glyphs("Aé"), 1, 50, WHITE)
+    payload = text_payload(strip_cells(strip("Aé")), 1, 50, WHITE)
     print("payload:", payload.hex())
     print("window:", windows(TYPE_TEXT, payload, slot)[0].hex())
 
 
 def main():
+    global TTF, CAP_H, GAP
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["selftest", "scan", "info", "text", "blank", "flash", "live", "dump"])
+    ap.add_argument("cmd", choices=["selftest", "scan", "info", "text", "blank", "flash", "live", "dump", "preview"])
     ap.add_argument("value", nargs="?", default="")
     ap.add_argument("--address")
     ap.add_argument("--slot", type=int, default=0)
@@ -298,9 +399,16 @@ def main():
     ap.add_argument("--speed", type=int, default=50)
     ap.add_argument("--count", type=int, default=3)
     ap.add_argument("--restore")
+    ap.add_argument("--font", choices=["dejavu", "consolas"], default="dejavu")
+    ap.add_argument("--ttf", help="DejaVuSans-Bold.ttf to render at --cap (default: TC002 Font.h, 12 px caps)")
+    ap.add_argument("--cap", type=int, default=CAP_H)
+    ap.add_argument("--gap", type=int, default=GAP)
     args = ap.parse_args()
+    TTF, CAP_H, GAP = args.ttf, args.cap, args.gap
     if args.cmd == "selftest":
         return selftest()
+    if args.cmd == "preview":
+        return preview(args.value, args.font)
     if args.cmd == "dump":
         return dump(args.slot)
     asyncio.run(run(args))
