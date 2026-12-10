@@ -49,6 +49,38 @@ Date: 2026-07-05
 > address, resuming the scan whenever one drops. Static addresses (the
 > Ulanzi) are still dialed directly with autoConnect.
 
+## BK Light (Action ACT1025) as a receiver (2026-12-10)
+
+A third receiver type with **stock firmware**: the cheap BK Light 64×16 RGB
+LED panel ("iPIXEL Color" app). The app speaks the panel's own iPIXEL
+protocol (`BkLightConnection`, `BkLightProtocol`); it mixes freely with
+KiepDisplay receivers and with other BK Lights — every connection gets the
+same frames. Design, protocol and the hardware checkpoint results:
+[`docs/superpowers/specs/2026-12-10-bklight-display-design.md`](../superpowers/specs/2026-12-10-bklight-display-design.md);
+laptop probe: `tools/bklight/bklight.py`.
+
+| KiepDisplay | BK Light |
+| --- | --- |
+| `L` live | Static, the newest text that fits 64 px; the panel centers it. **Recommended mode for this panel.** |
+| `M` message (sentence mode, send key) | Scrolls left at speed 12 and **loops** (the panel can't scroll once and hold). |
+| `W` word mode | Static, word-aligned 64-px pages; the panel steps through them by itself. Each `W` frame restarts from page 1. |
+| Attention ×N | Amber/black image flashes, no sound; then the last text again. |
+| Yes / No | Green / red for 0.8 s; then the last text again. |
+| Clear | App-side: blank 10 min after the last text frame, and once on a real app exit. |
+
+Text is drawn by the phone (DejaVu Sans Bold bitmap font, 10 px caps), so
+Dutch accents work. New text cuts a running flash short.
+
+**Accepted privacy gap.** The panel has no pairing or encryption: anyone
+nearby with the iPIXEL app can connect while KiepKeyboard is not connected,
+and the link is plain BLE. The panel does not clear itself when the link
+drops: if the phone leaves or the app is killed, **the last text stays on the
+panel** until it is switched off (typed text is sent "don't save", so a power
+cycle never brings it back). The user accepted this for a cheap extra screen.
+
+**Never send `04 00 03 80`**: the iPIXEL "clear" wipes the panel's stored
+content and settings. Blank with a black image instead.
+
 ## Background
 
 In a group setting (a conversation around a table), the user wants what they type

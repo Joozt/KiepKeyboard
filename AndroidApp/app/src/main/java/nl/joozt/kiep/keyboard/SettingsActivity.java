@@ -5,7 +5,7 @@ import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.ScanCallback;
-import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Context;
@@ -536,20 +536,28 @@ public class SettingsActivity extends AppCompatActivity {
             ScanCallback callback = new ScanCallback() {
                 @Override
                 public void onScanResult(int callbackType, ScanResult result) {
+                    ScanRecord record = result.getScanRecord();
                     String name = result.getDevice().getName();
-                    found.put(result.getDevice().getAddress(),
-                            name != null ? name : result.getDevice().getAddress());
+                    if (name == null && record != null) {
+                        name = record.getDeviceName();
+                    }
+                    boolean kiepDisplay = record != null && record.getServiceUuids() != null
+                            && record.getServiceUuids().contains(new ParcelUuid(ExternalDisplay.SERVICE_UUID));
+                    boolean bkLight = name != null && name.startsWith(BkLightProtocol.NAME_PREFIX);
+                    if (kiepDisplay || bkLight) {
+                        found.put(result.getDevice().getAddress(),
+                                name != null ? name : result.getDevice().getAddress());
+                    }
                 }
             };
 
             Toast.makeText(requireContext(), R.string.searching_displays, Toast.LENGTH_SHORT).show();
-            List<ScanFilter> filters = Collections.singletonList(new ScanFilter.Builder()
-                    .setServiceUuid(new ParcelUuid(ExternalDisplay.SERVICE_UUID))
-                    .build());
+            // Unfiltered: BK Light panels advertise no service UUID, only their
+            // LED_BLE_ name; the callback keeps KiepDisplays and BK Lights
             ScanSettings settings = new ScanSettings.Builder()
                     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                     .build();
-            adapter.getBluetoothLeScanner().startScan(filters, settings, callback);
+            adapter.getBluetoothLeScanner().startScan(null, settings, callback);
 
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 adapter.getBluetoothLeScanner().stopScan(callback);
